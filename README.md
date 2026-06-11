@@ -1,15 +1,20 @@
 # AutoExplorer
 
-**Collect every Somersloop and Mercer Sphere in your Satisfactory world — without cheating.**
+**Collect every Somersloop, Mercer Sphere (and optionally hard drive) in your Satisfactory world — without cheating.**
 
 AutoExplorer edits a Satisfactory save file so that every Somersloop and Mercer
 Sphere still hidden in the world lands in your inventory, exactly as if you had
 spent the weekend climbing cliffs and spelunking caves to grab them yourself.
 
 - **No duplication, no cheating.** The world contains a finite number of these
-  (106 Somersloops, 298 Mercer Spheres). AutoExplorer only collects the ones
-  that are still out there — already-collected ones are skipped, and the totals
-  always add up. It just skips the scavenger hunt.
+  (106 Somersloops, 298 Mercer Spheres, 118 hard-drive crash sites). AutoExplorer
+  only collects the ones that are still out there — already-collected ones are
+  skipped, and the totals always add up. It just skips the scavenger hunt.
+- **Hard drives too (optional, off by default).** Turn them on and AutoExplorer
+  dismantles each remaining crash site and drops one hard drive in your pocket.
+  You can pick which kinds: ones that need **no repair**, ones that **need
+  resources**, and ones that **need power** — collect any combination without
+  paying the repair cost.
 - **Your original save is never touched.** It always writes a *new* save file.
 - **Multiplayer friendly.** Pick which players get the items; they're split
   evenly between everyone you check.
@@ -47,9 +52,17 @@ That's between you and ADA. Nothing is created from thin air: each item you
 receive is removed from its spot in the world, the same as picking it up by
 hand. People who've already 100%'d the map get nothing extra.
 
-**What about Mercer Shrines / power slugs / hard drives?**
-The shrine plants are left alone (they don't give items). Slugs and hard
-drives aren't touched — Somersloops and Mercer Spheres only.
+**How do hard drives work?**
+They're off by default. When enabled, each remaining crash site is dismantled
+(removed from the world) and you get one hard drive per site — no repair cost
+or power required. Crash sites you've already looted are skipped, so you never
+get duplicates. You choose which categories to collect: **no repair needed**,
+**needs resources**, **needs power**, or any mix. Drives stack to 100, so they
+take few inventory slots. (Power slugs are still not touched.)
+
+**What about Mercer Shrines / power slugs?**
+The shrine plants are left alone (they don't give items), and power slugs
+aren't touched.
 
 **My inventory was full and it left some behind. How do I get the rest?**
 It collected the nearest ones first and told you how many are left. Empty
@@ -78,7 +91,17 @@ python autoexplorer.py                # GUI
 python autoexplorer.py --help        # CLI options
 python autoexplorer.py MySave.sav --players Alice,Bob
 python autoexplorer.py MySave.sav NewName.sav --somersloops-only --dry-run
+
+# hard drives (off by default): all categories, or pick some
+python autoexplorer.py MySave.sav --hard-drives
+python autoexplorer.py MySave.sav --hard-drives free,power
+# only hard drives, nothing else
+python autoexplorer.py MySave.sav --no-somersloops --no-mercer-spheres --hard-drives
 ```
+
+Hard drive categories are `free` (no repair needed), `resources` (needs items),
+and `power` (needs a power connection). AutoExplorer collects them regardless of
+the repair cost — that's the point.
 
 Note: the released `.exe` is built windowed, so its CLI mode produces no
 console output (it still works); use the Python script for CLI work.
@@ -106,6 +129,11 @@ has visited. AutoExplorer:
    pickups first, split round-robin between the selected players, stopping
    when inventories are full.
 4. Writes the new save and re-parses it to confirm it's well-formed.
+
+For hard drives it uses the crash-site state recorded in the save (opened /
+looted / dismantled) to find sites whose drive hasn't been taken yet, dismantles
+those, and grants one drive each — so a site you already looted is never counted
+twice.
 
 ## Credits & license
 

@@ -21,11 +21,34 @@ import wat_core
 
 # ---------------------------------------------------------------- CLI
 
+def resolveHardDriveCategories(value):
+   """Parse the --hard-drives argument into a tuple of canonical category names."""
+   if value is None:
+      return ()
+   if value in ("", "all"):
+      return wat_core.HARD_DRIVE_CATEGORIES
+   aliases = {"free": "free", "resource": "resources", "resources": "resources",
+              "power": "power", "powered": "power"}
+   cats = []
+   for token in value.split(","):
+      key = token.strip().lower()
+      if not key:
+         continue
+      if key not in aliases:
+         sys.exit(f"ERROR: Unknown hard drive category '{token}'. "
+                  "Valid: free, resources, power.")
+      canonical = aliases[key]
+      if canonical not in cats:
+         cats.append(canonical)
+   return tuple(cats)
+
+
 def runCli():
    parser = argparse.ArgumentParser(
       prog="AutoExplorer",
-      description="Collect all remaining Somersloops and Mercer Spheres in a "
-                  "Satisfactory save into player inventories (no duplication). "
+      description="Collect all remaining Somersloops and Mercer Spheres (and "
+                  "optionally hard drives) in a Satisfactory save into player "
+                  "inventories (no duplication). "
                   "Run without arguments for the graphical interface.")
    parser.add_argument("inputSave", help="Existing .sav file to read")
    parser.add_argument("outputSave", nargs="?", default=None,
@@ -37,6 +60,12 @@ def runCli():
                        help="List the players in the save and exit")
    parser.add_argument("--somersloops-only", action="store_true", help="Only collect Somersloops")
    parser.add_argument("--mercer-spheres-only", action="store_true", help="Only collect Mercer Spheres")
+   parser.add_argument("--no-somersloops", action="store_true", help="Do not collect Somersloops")
+   parser.add_argument("--no-mercer-spheres", action="store_true", help="Do not collect Mercer Spheres")
+   parser.add_argument("--hard-drives", nargs="?", const="all", default=None, metavar="CATS",
+                       help="Also collect hard drives (off by default). Optionally limit to "
+                            "categories: a comma-separated list of free,resources,power "
+                            "(e.g. --hard-drives free,power). Bare --hard-drives means all three.")
    parser.add_argument("--dry-run", action="store_true", help="Report what would change without writing")
    parser.add_argument("--same-time", action="store_true",
                        help="Keep the original save timestamp instead of bumping it by one second")
@@ -44,6 +73,8 @@ def runCli():
 
    if args.somersloops_only and args.mercer_spheres_only:
       sys.exit("ERROR: --somersloops-only and --mercer-spheres-only are mutually exclusive.")
+
+   hardDriveCategories = resolveHardDriveCategories(args.hard_drives)
    if not os.path.isfile(args.inputSave):
       sys.exit(f"ERROR: Input save '{args.inputSave}' not found.")
    outputSave = args.outputSave or wat_core.defaultOutputPath(args.inputSave)
@@ -82,10 +113,12 @@ def runCli():
                "--players NAME[,NAME...] (or run without arguments for the GUI):\n"
                + "\n".join(f"   {p.playerId}  {p.label}" for p in players))
 
+   doSloops = not args.mercer_spheres_only and not args.no_somersloops
+   doSpheres = not args.somersloops_only and not args.no_mercer_spheres
    try:
       reports = wat_core.collectAll(parsedSave, selected,
-                                    doSloops=not args.mercer_spheres_only,
-                                    doSpheres=not args.somersloops_only)
+                                    doSloops=doSloops, doSpheres=doSpheres,
+                                    hardDriveCategories=hardDriveCategories)
    except wat_core.AutoExplorerError as error:
       sys.exit(f"ERROR: {error} No file was written.")
 
@@ -145,10 +178,26 @@ def runGui():
          optionsFrame.pack(fill="x", pady=(8, 0))
          self.sloopsVar = tk.BooleanVar(value=True)
          self.spheresVar = tk.BooleanVar(value=True)
-         ttk.Checkbutton(optionsFrame, text="Somersloops",
-                         variable=self.sloopsVar).pack(side="left", padx=(0, 15))
-         ttk.Checkbutton(optionsFrame, text="Mercer Spheres",
-                         variable=self.spheresVar).pack(side="left")
+         self.sloopsCheck = ttk.Checkbutton(optionsFrame, text="Somersloops",
+                                            variable=self.sloopsVar)
+         self.sloopsCheck.pack(side="left", padx=(0, 15))
+         self.spheresCheck = ttk.Checkbutton(optionsFrame, text="Mercer Spheres",
+                                             variable=self.spheresVar)
+         self.spheresCheck.pack(side="left")
+
+         # Hard drives are off by default; each repair category is its own checkbox.
+         hardFrame = ttk.LabelFrame(
+            main, text="Hard drives (off by default – each crash site gives one)", padding=8)
+         hardFrame.pack(fill="x", pady=(8, 0))
+         self.hardDriveVars = {}
+         self.hardDriveChecks = {}
+         for cat in wat_core.HARD_DRIVE_CATEGORIES:
+            var = tk.BooleanVar(value=False)
+            self.hardDriveVars[cat] = var
+            chk = ttk.Checkbutton(hardFrame, text=wat_core.HARD_DRIVE_CATEGORY_LABELS[cat],
+                                  variable=var)
+            chk.pack(side="left", padx=(0, 15))
+            self.hardDriveChecks[cat] = chk
 
          outRow = ttk.Frame(main)
          outRow.pack(fill="x", pady=(8, 0))
@@ -236,17 +285,18 @@ def runGui():
             parsedSave = wat_core.loadSave(path, quiet=True)
             players = wat_core.getPlayers(parsedSave)
             remaining = wat_core.remainingCounts(parsedSave)
+            hardDrives = wat_core.hardDriveCounts(parsedSave)
          except Exception as error:
             self.onUiThread(self._loadFailed, error)
             return
-         self.onUiThread(self._loadDone, path, parsedSave, players, remaining)
+         self.onUiThread(self._loadDone, path, parsedSave, players, remaining, hardDrives)
 
       def _loadFailed(self, error):
          self.setBusy(False)
          self.infoVar.set("Failed to read that save.")
          messagebox.showerror("AutoExplorer", f"Could not read the save:\n{error}")
 
-      def _loadDone(self, path, parsedSave, players, remaining):
+      def _loadDone(self, path, parsedSave, players, remaining, hardDrives):
          self.parsedSave = parsedSave
          self.players = players
          self.loadedPath = path
@@ -265,6 +315,11 @@ def runGui():
             ttk.Checkbutton(self.playersFrame, text=player.label,
                             variable=var).pack(side="left", padx=(0, 15))
 
+         # Show how many of each hard drive category are still out there.
+         for cat, (rem, total) in hardDrives.items():
+            label = f"{wat_core.HARD_DRIVE_CATEGORY_LABELS[cat]} ({rem} left)"
+            self.hardDriveChecks[cat].configure(text=label)
+
          info = ", ".join(f"{label}s left in the world: {rem} of {total}"
                           for label, (rem, total) in remaining.items())
          session = parsedSave.saveFileInfo.sessionName
@@ -281,8 +336,10 @@ def runGui():
          if not selected:
             messagebox.showerror("AutoExplorer", "Check at least one player.")
             return
-         if not (self.sloopsVar.get() or self.spheresVar.get()):
-            messagebox.showerror("AutoExplorer", "Check at least one item type.")
+         categories = tuple(cat for cat in wat_core.HARD_DRIVE_CATEGORIES
+                            if self.hardDriveVars[cat].get())
+         if not (self.sloopsVar.get() or self.spheresVar.get() or categories):
+            messagebox.showerror("AutoExplorer", "Check at least one thing to collect.")
             return
          outPath = self.outPathVar.get().strip()
          if not outPath:
@@ -297,14 +354,16 @@ def runGui():
                "AutoExplorer", f"{os.path.basename(outPath)} already exists. Overwrite it?"):
             return
          self.setBusy(True)
-         threading.Thread(target=self._collectWorker,
-                          args=(selected, self.sloopsVar.get(), self.spheresVar.get(), outPath),
-                          daemon=True).start()
+         threading.Thread(
+            target=self._collectWorker,
+            args=(selected, self.sloopsVar.get(), self.spheresVar.get(), categories, outPath),
+            daemon=True).start()
 
-      def _collectWorker(self, selected, doSloops, doSpheres, outPath):
+      def _collectWorker(self, selected, doSloops, doSpheres, categories, outPath):
          try:
             reports = wat_core.collectAll(self.parsedSave, selected,
                                           doSloops=doSloops, doSpheres=doSpheres,
+                                          hardDriveCategories=categories,
                                           log=self.log)
             if not any(r.collectedNow for r in reports):
                self.onUiThread(self._collectNothing)
@@ -335,7 +394,7 @@ def runGui():
          warnings = []
          for r in reports:
             split = ", ".join(f"{name}: +{count}" for name, count in r.perPlayer.items())
-            lines.append(f"{r.label}s collected: {r.collectedNow}" +
+            lines.append(f"{r.label}: {r.collectedNow} collected" +
                          (f"  ({split})" if split else ""))
             if r.leftover:
                warnings.append(
