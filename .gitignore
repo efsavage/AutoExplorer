@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+test/
+*.sav
+sav_cli_usernames.json
