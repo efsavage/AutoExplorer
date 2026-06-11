@@ -13,8 +13,14 @@ spent the weekend climbing cliffs and spelunking caves to grab them yourself.
 - **Hard drives too (optional, off by default).** Turn them on and AutoExplorer
   dismantles each remaining crash site and drops one hard drive in your pocket.
   You can pick which kinds: ones that need **no repair**, ones that **need
-  resources**, and ones that **need power** — collect any combination without
-  paying the repair cost.
+  resources**, and ones that **need power**. By default it plays fair —
+  for resource sites it only unlocks the ones you can **afford** and subtracts
+  the materials from your inventory; untick that to grab them all for free.
+- **Loose loot too (optional, off by default).** Pick up the items scattered
+  around the world — choose exactly which item types you want (Quickwire,
+  Heavy Modular Frame, Nobelisks, …). Only loot in areas your save has already
+  loaded can be granted; fully-unexplored regions are reported but left for you
+  to find in-game.
 - **Your original save is never touched.** It always writes a *new* save file.
 - **Multiplayer friendly.** Pick which players get the items; they're split
   evenly between everyone you check.
@@ -54,11 +60,27 @@ hand. People who've already 100%'d the map get nothing extra.
 
 **How do hard drives work?**
 They're off by default. When enabled, each remaining crash site is dismantled
-(removed from the world) and you get one hard drive per site — no repair cost
-or power required. Crash sites you've already looted are skipped, so you never
-get duplicates. You choose which categories to collect: **no repair needed**,
-**needs resources**, **needs power**, or any mix. Drives stack to 100, so they
-take few inventory slots. (Power slugs are still not touched.)
+(removed from the world) and you get one hard drive per site. Crash sites you've
+already looted are skipped, so you never get duplicates. You choose which
+categories to collect: **no repair needed**, **needs resources**, **needs
+power**, or any mix. Drives stack to 100, so they take few inventory slots.
+
+**What's "Pay repair costs"?**
+On by default. For the **needs resources** sites, AutoExplorer only collects the
+drives you can actually afford and subtracts the repair materials from your
+inventory — so it feels earned, not conjured. Drives you can't afford are left
+in the world (stockpile the materials and rerun, or untick the box to take them
+all for free). The **no repair needed** and **needs power** categories have no
+material cost, so this setting doesn't affect them.
+
+**How does loose loot work?**
+Off by default. Tick the item types you want and AutoExplorer picks up those
+loose items lying in the world, adding them to your inventory. Because the loot
+data doesn't record which map region each item is in, only items in areas your
+save has already streamed in can be granted — anything in fully-unexplored
+regions is counted and reported, but left for you to grab in-game. Within one
+run, loot is collected *after* hard drives, so hard-drive affordability uses
+your existing stockpile, not loot you're about to pick up.
 
 **What about Mercer Shrines / power slugs?**
 The shrine plants are left alone (they don't give items), and power slugs
@@ -95,13 +117,22 @@ python autoexplorer.py MySave.sav NewName.sav --somersloops-only --dry-run
 # hard drives (off by default): all categories, or pick some
 python autoexplorer.py MySave.sav --hard-drives
 python autoexplorer.py MySave.sav --hard-drives free,power
+# take resource-cost drives for free instead of paying for them
+python autoexplorer.py MySave.sav --hard-drives --no-pay-costs
+# loose loot (off by default): all types, or pick some by name
+python autoexplorer.py MySave.sav --loose-loot
+python autoexplorer.py MySave.sav --loose-loot "Quickwire,Heavy Modular Frame"
+python autoexplorer.py MySave.sav --list-loose-loot
 # only hard drives, nothing else
 python autoexplorer.py MySave.sav --no-somersloops --no-mercer-spheres --hard-drives
 ```
 
 Hard drive categories are `free` (no repair needed), `resources` (needs items),
-and `power` (needs a power connection). AutoExplorer collects them regardless of
-the repair cost — that's the point.
+and `power` (needs a power connection). By default `--pay-costs` is on, so
+resource drives are only collected if you can afford them (materials deducted);
+pass `--no-pay-costs` to take them all for free. Loose-loot names are matched
+exactly (quote names with spaces); use `--list-loose-loot` to see what's
+reachable in your save.
 
 Note: the released `.exe` is built windowed, so its CLI mode produces no
 console output (it still works); use the Python script for CLI work.
@@ -133,7 +164,9 @@ has visited. AutoExplorer:
 For hard drives it uses the crash-site state recorded in the save (opened /
 looted / dismantled) to find sites whose drive hasn't been taken yet, dismantles
 those, and grants one drive each — so a site you already looted is never counted
-twice.
+twice. With pay mode on, it deducts the repair materials and skips drives you
+can't afford. Loose loot works the same way for the `FGItemPickup_Spawnable`
+actors in already-loaded cells, granting each pickup's quantity.
 
 ## Credits & license
 

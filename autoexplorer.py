@@ -43,6 +43,16 @@ def resolveHardDriveCategories(value):
    return tuple(cats)
 
 
+def resolveLooseLoot(value):
+   """Parse --loose-loot into None (skip), "all", or a list of readable item names."""
+   if value is None:
+      return None
+   if value in ("", "all"):
+      return "all"
+   names = [token.strip() for token in value.split(",") if token.strip()]
+   return names or "all"
+
+
 def runCli():
    parser = argparse.ArgumentParser(
       prog="AutoExplorer",
@@ -66,6 +76,18 @@ def runCli():
                        help="Also collect hard drives (off by default). Optionally limit to "
                             "categories: a comma-separated list of free,resources,power "
                             "(e.g. --hard-drives free,power). Bare --hard-drives means all three.")
+   parser.add_argument("--pay-costs", action=argparse.BooleanOptionalAction, default=True,
+                       help="For resource-cost hard drives, deduct the repair materials and "
+                            "only collect ones you can afford (default). Use --no-pay-costs "
+                            "to collect them all for free.")
+   parser.add_argument("--loose-loot", nargs="?", const="all", default=None, metavar="ITEMS",
+                       help="Also collect loose dropped items lying in the world (off by "
+                            "default). Optionally limit to a comma-separated list of item "
+                            "names (e.g. --loose-loot \"Quickwire,Heavy Modular Frame\"). "
+                            "Bare --loose-loot means every type. Only items in areas the save "
+                            "has already loaded can be collected.")
+   parser.add_argument("--list-loose-loot", action="store_true",
+                       help="List the loose-loot item types available in the save and exit")
    parser.add_argument("--dry-run", action="store_true", help="Report what would change without writing")
    parser.add_argument("--same-time", action="store_true",
                        help="Keep the original save timestamp instead of bumping it by one second")
@@ -75,6 +97,7 @@ def runCli():
       sys.exit("ERROR: --somersloops-only and --mercer-spheres-only are mutually exclusive.")
 
    hardDriveCategories = resolveHardDriveCategories(args.hard_drives)
+   looseLootSelection = resolveLooseLoot(args.loose_loot)
    if not os.path.isfile(args.inputSave):
       sys.exit(f"ERROR: Input save '{args.inputSave}' not found.")
    outputSave = args.outputSave or wat_core.defaultOutputPath(args.inputSave)
@@ -88,6 +111,15 @@ def runCli():
    if args.list_players:
       for player in players:
          print(f"{player.playerId}  {player.label}")
+      return
+
+   if args.list_loose_loot:
+      types = wat_core.looseLootTypes(parsedSave)
+      if not types:
+         print("No loose loot is reachable in this save (all areas unexplored or collected).")
+      for t in types:
+         absentNote = f", {t['absent']} more in unexplored areas" if t["absent"] else ""
+         print(f"{t['name']}: {t['quantity']} items across {t['spots']} spots{absentNote}")
       return
 
    if not players:
@@ -118,7 +150,9 @@ def runCli():
    try:
       reports = wat_core.collectAll(parsedSave, selected,
                                     doSloops=doSloops, doSpheres=doSpheres,
-                                    hardDriveCategories=hardDriveCategories)
+                                    hardDriveCategories=hardDriveCategories,
+                                    payHardDriveCosts=args.pay_costs,
+                                    looseLootSelection=looseLootSelection)
    except wat_core.AutoExplorerError as error:
       sys.exit(f"ERROR: {error} No file was written.")
 
@@ -189,15 +223,53 @@ def runGui():
          hardFrame = ttk.LabelFrame(
             main, text="Hard drives (off by default – each crash site gives one)", padding=8)
          hardFrame.pack(fill="x", pady=(8, 0))
+         hardRow = ttk.Frame(hardFrame)
+         hardRow.pack(fill="x", anchor="w")
          self.hardDriveVars = {}
          self.hardDriveChecks = {}
          for cat in wat_core.HARD_DRIVE_CATEGORIES:
             var = tk.BooleanVar(value=False)
             self.hardDriveVars[cat] = var
-            chk = ttk.Checkbutton(hardFrame, text=wat_core.HARD_DRIVE_CATEGORY_LABELS[cat],
+            chk = ttk.Checkbutton(hardRow, text=wat_core.HARD_DRIVE_CATEGORY_LABELS[cat],
                                   variable=var)
             chk.pack(side="left", padx=(0, 15))
             self.hardDriveChecks[cat] = chk
+         self.payVar = tk.BooleanVar(value=True)
+         ttk.Checkbutton(hardFrame,
+                         text="Pay repair costs (only collect 'needs resources' drives you "
+                              "can afford, and subtract the materials)",
+                         variable=self.payVar).pack(anchor="w", pady=(4, 0))
+
+         # Loose loot is off by default; the available item types appear after loading.
+         looseFrame = ttk.LabelFrame(
+            main, text="Loose loot lying in the world (off by default – pick item types)",
+            padding=8)
+         looseFrame.pack(fill="both", expand=True, pady=(8, 0))
+         looseTop = ttk.Frame(looseFrame)
+         looseTop.pack(fill="x")
+         self.looseAllButton = ttk.Button(looseTop, text="Select all",
+                                          command=self.selectAllLoose, state="disabled")
+         self.looseAllButton.pack(side="left")
+         self.looseNoneButton = ttk.Button(looseTop, text="Select none",
+                                           command=self.selectNoLoose, state="disabled")
+         self.looseNoneButton.pack(side="left", padx=(5, 0))
+         self.looseHintVar = tk.StringVar(value="(load a save to list loose loot)")
+         ttk.Label(looseTop, textvariable=self.looseHintVar).pack(side="left", padx=(10, 0))
+         # Scrollable checklist of item types.
+         looseCanvasFrame = ttk.Frame(looseFrame)
+         looseCanvasFrame.pack(fill="both", expand=True, pady=(4, 0))
+         self.looseCanvas = tk.Canvas(looseCanvasFrame, height=110, highlightthickness=0)
+         looseScroll = ttk.Scrollbar(looseCanvasFrame, orient="vertical",
+                                     command=self.looseCanvas.yview)
+         self.looseInner = ttk.Frame(self.looseCanvas)
+         self.looseInner.bind(
+            "<Configure>",
+            lambda e: self.looseCanvas.configure(scrollregion=self.looseCanvas.bbox("all")))
+         self.looseCanvas.create_window((0, 0), window=self.looseInner, anchor="nw")
+         self.looseCanvas.configure(yscrollcommand=looseScroll.set)
+         self.looseCanvas.pack(side="left", fill="both", expand=True)
+         looseScroll.pack(side="right", fill="y")
+         self.looseVars = {}
 
          outRow = ttk.Frame(main)
          outRow.pack(fill="x", pady=(8, 0))
@@ -248,6 +320,14 @@ def runGui():
          self.collectButton.configure(
             state="disabled" if busy or self.parsedSave is None else "normal")
 
+      def selectAllLoose(self):
+         for var in self.looseVars.values():
+            var.set(True)
+
+      def selectNoLoose(self):
+         for var in self.looseVars.values():
+            var.set(False)
+
       def browseSave(self):
          path = filedialog.askopenfilename(
             title="Pick your Satisfactory save",
@@ -286,17 +366,19 @@ def runGui():
             players = wat_core.getPlayers(parsedSave)
             remaining = wat_core.remainingCounts(parsedSave)
             hardDrives = wat_core.hardDriveCounts(parsedSave)
+            looseTypes = wat_core.looseLootTypes(parsedSave)
          except Exception as error:
             self.onUiThread(self._loadFailed, error)
             return
-         self.onUiThread(self._loadDone, path, parsedSave, players, remaining, hardDrives)
+         self.onUiThread(self._loadDone, path, parsedSave, players, remaining,
+                         hardDrives, looseTypes)
 
       def _loadFailed(self, error):
          self.setBusy(False)
          self.infoVar.set("Failed to read that save.")
          messagebox.showerror("AutoExplorer", f"Could not read the save:\n{error}")
 
-      def _loadDone(self, path, parsedSave, players, remaining, hardDrives):
+      def _loadDone(self, path, parsedSave, players, remaining, hardDrives, looseTypes):
          self.parsedSave = parsedSave
          self.players = players
          self.loadedPath = path
@@ -320,6 +402,34 @@ def runGui():
             label = f"{wat_core.HARD_DRIVE_CATEGORY_LABELS[cat]} ({rem} left)"
             self.hardDriveChecks[cat].configure(text=label)
 
+         # Rebuild the loose-loot checklist from what's reachable in this save.
+         for child in self.looseInner.winfo_children():
+            child.destroy()
+         self.looseVars = {}
+         reachable = [t for t in looseTypes if t["spots"] > 0]
+         unreachableOnly = sum(1 for t in looseTypes if t["spots"] == 0)
+         absentTotal = sum(t["absent"] for t in looseTypes)
+         if reachable:
+            for t in reachable:
+               var = tk.BooleanVar(value=False)
+               self.looseVars[t["name"]] = var
+               text = f"{t['name']}  ({t['quantity']} in {t['spots']} spots)"
+               ttk.Checkbutton(self.looseInner, text=text, variable=var).pack(anchor="w")
+            self.looseAllButton.configure(state="normal")
+            self.looseNoneButton.configure(state="normal")
+            hint = f"{len(reachable)} types reachable here"
+            if absentTotal:
+               hint += f"; {absentTotal} pickups are in unexplored areas (not collectable yet)"
+            self.looseHintVar.set(hint)
+         else:
+            ttk.Label(self.looseInner,
+                      text="No loose loot is reachable yet - explore more in-game, "
+                           "save, and reload.").pack(anchor="w")
+            self.looseAllButton.configure(state="disabled")
+            self.looseNoneButton.configure(state="disabled")
+            self.looseHintVar.set("")
+         self.looseCanvas.yview_moveto(0)
+
          info = ", ".join(f"{label}s left in the world: {rem} of {total}"
                           for label, (rem, total) in remaining.items())
          session = parsedSave.saveFileInfo.sessionName
@@ -338,7 +448,9 @@ def runGui():
             return
          categories = tuple(cat for cat in wat_core.HARD_DRIVE_CATEGORIES
                             if self.hardDriveVars[cat].get())
-         if not (self.sloopsVar.get() or self.spheresVar.get() or categories):
+         looseNames = [name for name, var in self.looseVars.items() if var.get()]
+         looseSelection = looseNames if looseNames else None
+         if not (self.sloopsVar.get() or self.spheresVar.get() or categories or looseSelection):
             messagebox.showerror("AutoExplorer", "Check at least one thing to collect.")
             return
          outPath = self.outPathVar.get().strip()
@@ -356,14 +468,18 @@ def runGui():
          self.setBusy(True)
          threading.Thread(
             target=self._collectWorker,
-            args=(selected, self.sloopsVar.get(), self.spheresVar.get(), categories, outPath),
+            args=(selected, self.sloopsVar.get(), self.spheresVar.get(), categories,
+                  self.payVar.get(), looseSelection, outPath),
             daemon=True).start()
 
-      def _collectWorker(self, selected, doSloops, doSpheres, categories, outPath):
+      def _collectWorker(self, selected, doSloops, doSpheres, categories,
+                         payCosts, looseSelection, outPath):
          try:
             reports = wat_core.collectAll(self.parsedSave, selected,
                                           doSloops=doSloops, doSpheres=doSpheres,
                                           hardDriveCategories=categories,
+                                          payHardDriveCosts=payCosts,
+                                          looseLootSelection=looseSelection,
                                           log=self.log)
             if not any(r.collectedNow for r in reports):
                self.onUiThread(self._collectNothing)
@@ -394,13 +510,25 @@ def runGui():
          warnings = []
          for r in reports:
             split = ", ".join(f"{name}: +{count}" for name, count in r.perPlayer.items())
-            lines.append(f"{r.label}: {r.collectedNow} collected" +
-                         (f"  ({split})" if split else ""))
+            countText = f"{r.collectedNow} collected"
+            if r.quantityNow != r.collectedNow:
+               countText = f"{r.collectedNow} spots / {r.quantityNow} items collected"
+            lines.append(f"{r.label}: {countText}" + (f"  ({split})" if split else ""))
+            if r.unaffordable:
+               warnings.append(
+                  f"{r.unaffordable} x {r.label} were skipped because no one could afford "
+                  "the repair materials. Stockpile the materials (or untick 'Pay repair "
+                  "costs') and rerun to get them.")
             if r.leftover:
                warnings.append(
                   f"{r.leftover} x {r.label} would not fit and were left in the world "
                   "(the nearest ones were collected first). Free up inventory space, "
                   "load the new save in-game, save again, and rerun to get the rest.")
+            if r.absent:
+               warnings.append(
+                  f"{r.absent} loose pickups of {r.label} are in areas your save hasn't "
+                  "loaded yet, so they can't be granted. Visit those areas in-game, save, "
+                  "and reload to reveal them.")
             if r.failed:
                warnings.append(f"{len(r.failed)} x {r.label} could not be collected "
                                "(unexpected - please report this).")
