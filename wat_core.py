@@ -26,7 +26,9 @@ else:
 
 import sav_parse
 import sav_to_resave
-import sav_cli
+with contextlib.redirect_stdout(io.StringIO()):
+   # sav_cli pulls in sav_to_html, which prints a Pillow notice at import time.
+   import sav_cli
 from sav_data.somersloop import SOMERSLOOPS
 from sav_data.mercerSphere import MERCER_SPHERES
 
